@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Snake Game</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #282c34;
+            color: #ffffff;
+            font-family: monospace; /* A retro monospace font */
+            font-size: 16px;
+        }
+
+        #game-container {
+            border: 5px solid #61dafb;
+            background-color: #333;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+            text-align: center;
+        }
+
+        h1 {
+            color: #a9ff82;
+            margin-bottom: 20px;
+        }
+
+        #score-board {
+            margin-bottom: 15px;
+            font-size: 1.5em;
+            color: #a9ff82;
+        }
+
+        #game-board {
+            display: grid;
+            border: 2px solid #555;
+            background-color: #222;
+            margin: 0 auto; /* Center the board */
+            position: relative; /* For game over overlay */
+        }
+
+        .grid-cell {
+            box-sizing: border-box; /* Include padding/border in cell dimensions */
+        }
+
+        .snake {
+            background-color: #4CAF50; /* Green */
+            border-radius: 2px;
+            box-shadow: inset 0 0 5px rgba(0,0,0,0.5);
+        }
+
+        .snake.head {
+            background-color: #008000; /* Darker green for head */
+        }
+
+        .food {
+            background-color: #FF5722; /* Orange-Red */
+            border-radius: 50%; /* Circle */
+            box-shadow: 0 0 8px rgba(255,87,34,0.7);
+        }
+
+        #game-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.7);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-size: 2em;
+            text-align: center;
+            border-radius: 5px; /* Match board radius if applied */
+        }
+
+        #game-over-message {
+            margin-bottom: 20px;
+            color: #ff3b3b;
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 1em;
+            background-color: #61dafb;
+            color: #282c34;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background-color 0.3s ease;
+            font-family: monospace;
+        }
+
+        button:hover {
+            background-color: #a9ff82;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <h1>Snake Game</h1>
+        <div id="score-board">Score: <span id="score">0</span></div>
+        <div id="game-board">
+            <div id="game-overlay" style="display: none;">
+                <div id="game-over-message">Game Over!</div>
+                <button id="start-button">Start New Game</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const BOARD_SIZE = 20; // Must match backend
+        const CELL_SIZE = 25; // Pixels for each grid cell
+        const GAME_SPEED_MS = 150; // Frontend update interval, should be close to backend tick
+        const API_BASE_URL = window.location.origin;
+
+        const gameBoard = document.getElementById('game-board');
+        const scoreDisplay = document.getElementById('score');
+        const gameOverlay = document.getElementById('game-overlay');
+        const startButton = document.getElementById('start-button');
+        let gameInterval = null;
+        let currentDirection = 'UP'; // Store current direction for key presses
+
+        // Set board dimensions based on BOARD_SIZE and CELL_SIZE
+        gameBoard.style.width = `${BOARD_SIZE * CELL_SIZE}px`;
+        gameBoard.style.height = `${BOARD_SIZE * CELL_SIZE}px`;
+        gameBoard.style.gridTemplateColumns = `repeat(${BOARD_SIZE}, ${CELL_SIZE}px)`;
+        gameBoard.style.gridTemplateRows = `repeat(${BOARD_SIZE}, ${CELL_SIZE}px)`;
+
+        function renderBoard(gameState) {
+            gameBoard.innerHTML = ''; // Clear previous state
+            if (gameState.game_over) {
+                gameOverlay.style.display = 'flex';
+                return; // Stop rendering the board itself if game is over and overlay is shown
+            } else {
+                gameOverlay.style.display = 'none';
+            }
+
+            // Create grid cells
+            for (let y = 0; y < BOARD_SIZE; y++) {
+                for (let x = 0; x < BOARD_SIZE; x++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('grid-cell');
+                    gameBoard.appendChild(cell);
+                }
+            }
+
+            // Render snake
+            gameState.snake.forEach((segment, index) => {
+                const [x, y] = segment;
+                const cellIndex = y * BOARD_SIZE + x;
+                const cell = gameBoard.children[cellIndex];
+                if (cell) {
+                    cell.classList.add('snake');
+                    if (index === 0) { // Head
+                        cell.classList.add('head');
+                    }
+                }
+            });
+
+            // Render food
+            const [foodX, foodY] = gameState.food;
+            const foodCellIndex = foodY * BOARD_SIZE + foodX;
+            const foodCell = gameBoard.children[foodCellIndex];
+            if (foodCell) {
+                foodCell.classList.add('food');
+            }
+
+            scoreDisplay.textContent = gameState.score;
+        }
+
+        async function fetchGameState() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/game_state`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const gameState = await response.json();
+                renderBoard(gameState);
+                if (gameState.game_over) {
+                    clearInterval(gameInterval);
+                    gameInterval = null;
+                }
+            } catch (error) {
+                console.error("Failed to fetch game state:", error);
+                clearInterval(gameInterval);
+                gameInterval = null;
+                // Optionally display an error message to the user
+            }
+        }
+
+        async function sendMove(direction) {
+            try {
+                const response = await fetch(`${API_BASE_URL}/move`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ direction: direction })
+                });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                // No need to process response here, fetchGameState will update the board
+            } catch (error) {
+                console.error("Failed to send move:", error);
+            }
+        }
+
+        async function startNewGame() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/new_game`, { method: 'POST' });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const gameState = await response.json();
+                renderBoard(gameState);
+                currentDirection = gameState.direction; // Reset direction on client-side
+                if (gameInterval) {
+                    clearInterval(gameInterval);
+                }
+                gameInterval = setInterval(fetchGameState, GAME_SPEED_MS);
+            } catch (error) {
+                console.error("Failed to start new game:", error);
+            }
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (!gameInterval) return; // Only allow movement if game is active
+            let newDirection = currentDirection;
+            switch (e.key) {
+                case 'ArrowUp':
+                    if (currentDirection !== 'DOWN') newDirection = 'UP';
+                    break;
+                case 'ArrowDown':
+                    if (currentDirection !== 'UP') newDirection = 'DOWN';
+                    break;
+                case 'ArrowLeft':
+                    if (currentDirection !== 'RIGHT') newDirection = 'LEFT';
+                    break;
+                case 'ArrowRight':
+                    if (currentDirection !== 'LEFT') newDirection = 'RIGHT';
+                    break;
+            }
+            if (newDirection !== currentDirection) {
+                currentDirection = newDirection;
+                sendMove(currentDirection);
+            }
+        });
+
+        startButton.addEventListener('click', startNewGame);
+
+        // Initial load: fetch game state (potentially a saved game or an ended one)
+        // If the game is already over, the overlay will appear, allowing the user to start a new game.
+        fetchGameState(); 
+    </script>
+</body>
+</html>
